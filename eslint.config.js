@@ -5,7 +5,7 @@ import prettier from 'eslint-config-prettier'
 
 export default tseslint.config(
   {
-    ignores: ['dist', 'dev-dist', 'node_modules'],
+    ignores: ['dist', 'dev-dist', 'node_modules', '*.tmp.mjs'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
