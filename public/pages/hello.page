@@ -1,0 +1,8 @@
+{
+  "$page": "1.0",
+  "name": "hello",
+  "permissions": ["dom", "storage", "net:same-origin", "bus"],
+  "html": "<h2>Hello from a .page</h2><p>This script runs inside its own Web Worker, driven by the unified <code>page</code> API.</p><p>App name via <code>page.fetch</code>: <b id=\"appname\">…</b></p><p>Clock via <code>page.on</code>: <b id=\"clock\">—</b></p><p>Count (persisted in OPFS via <code>page.store</code>): <b id=\"n\">0</b></p><button id=\"inc\">increment</button>",
+  "css": "h2{margin:0 0 4px;font-family:system-ui,sans-serif}p{font-family:system-ui,sans-serif;margin:0 0 12px}code{font-family:ui-monospace,monospace;background:#eee;padding:0 4px;border-radius:3px}button{font:inherit;padding:6px 14px;border:none;border-radius:6px;background:#000;color:#fff;cursor:pointer}button:active{transform:translateY(1px)}",
+  "js": "const n = await page.$('#n')\nlet count = (await page.store.get('count')) ?? 0\nawait n.text(String(count))\n\nconst inc = await page.$('#inc')\ninc.on('click', async () => {\n  count += 1\n  void n.text(String(count))\n  await page.store.set('count', count)\n  void page.emit('counter', { count })\n})\n\nconst meta = await page.fetch('/manifest.webmanifest')\nconst appname = await page.$('#appname')\nawait appname.text(JSON.parse(meta.body).name)\n\nconst clock = await page.$('#clock')\npage.on('clock', (d) => void clock.text(String(d.now)))\n"
+}

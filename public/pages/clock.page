@@ -1,0 +1,8 @@
+{
+  "$page": "1.0",
+  "name": "clock",
+  "permissions": ["dom", "bus", "sys:launch"],
+  "html": "<h2>Clock</h2><p>Broadcasting <code>clock</code> events every second.</p><b id=\"t\"></b><p><button id=\"spawn\">spawn another hello</button></p>",
+  "css": "h2{margin:0 0 4px;font-family:system-ui,sans-serif}p{font-family:system-ui,sans-serif;margin:0 0 12px}code{font-family:ui-monospace,monospace;background:#eee;padding:0 4px;border-radius:3px}b{font-size:20px;font-family:ui-monospace,monospace}button{font:inherit;padding:6px 14px;border:none;border-radius:6px;background:#000;color:#fff;cursor:pointer}button:active{transform:translateY(1px)}",
+  "js": "const t = await page.$('#t')\nconst tick = () => {\n  const now = new Date().toLocaleTimeString()\n  void t.text(now)\n  void page.emit('clock', { now })\n}\ntick()\nsetInterval(tick, 1000)\n\nconst spawn = await page.$('#spawn')\nspawn.on('click', () => void page.launch('/pages/hello.page'))\n"
+}

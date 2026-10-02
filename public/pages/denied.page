@@ -1,0 +1,8 @@
+{
+  "$page": "1.0",
+  "name": "denied",
+  "permissions": ["dom"],
+  "html": "<h2>Denied</h2><p>Declared only <code>dom</code> — every kernel call below should be rejected by the kernel.</p><b id=\"r\">…</b>",
+  "css": "h2{margin:0 0 4px;font-family:system-ui,sans-serif}p{font-family:system-ui,sans-serif;margin:0 0 12px}code{font-family:ui-monospace,monospace;background:#eee;padding:0 4px;border-radius:3px}b{font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap}",
+  "js": "const r = await page.$('#r')\nconst test = async (label, fn) => {\n  try {\n    await fn()\n    return `${label}:ALLOWED`\n  } catch (e) {\n    return `${label}:${String(e.message ?? e).includes('denied') ? 'DENIED' : 'ERR'}`\n  }\n}\nconst out = []\nout.push(await test('dom', () => page.$('#r')))\nout.push(await test('storage', () => page.store.set('x', 1)))\nout.push(await test('net', () => page.fetch('/manifest.webmanifest')))\nout.push(await test('bus', () => page.emit('probe', {})))\nout.push(await test('sys', () => page.launch('/pages/hello.page')))\nawait r.text(out.join(' '))\n"
+}

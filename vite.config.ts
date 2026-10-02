@@ -2,6 +2,9 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  worker: {
+    format: 'es',
+  },
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
@@ -12,9 +15,9 @@ export default defineConfig({
         'apple-touch-icon-180x180.png',
       ],
       manifest: {
-        name: 'Page',
-        short_name: 'Page',
-        description: 'A blank page.',
+        name: 'Pages',
+        short_name: 'Pages',
+        description: 'A tiny OS that runs .page applications.',
         theme_color: '#ffffff',
         background_color: '#ffffff',
         display: 'standalone',
@@ -46,7 +49,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,page}'],
         navigateFallback: '/index.html',
       },
       devOptions: {

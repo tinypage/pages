@@ -1,5 +1,5 @@
 {
-  "name": "page",
+  "name": "pages",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -25,11 +25,15 @@
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
     "lucide-static": "^1.49.0",
+    "playwright": "^1.63.0",
     "prettier": "^3.9.9",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.71.0",
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^1.3.0",
     "wrangler": "^4.146.0"
+  },
+  "dependencies": {
+    "comlink": "^4.4.2"
   }
 }
