@@ -75,6 +75,14 @@ document.querySelector('#load-denied')!.addEventListener('click', () => {
   void load({ url: '/pages/denied.page' })
 })
 
+document.querySelector('#load-settings')!.addEventListener('click', () => {
+  void load({ url: '/pages/settings.page' })
+})
+
+document.querySelector('#load-files')!.addEventListener('click', () => {
+  void load({ url: '/pages/files.page' })
+})
+
 document
   .querySelector<HTMLInputElement>('#file')!
   .addEventListener('change', (e) => {

@@ -1,0 +1,24 @@
+{
+  "apps": [
+    {
+      "url": "/pages/hello.page",
+      "blurb": "Counter demo — OPFS store, bus, same-origin fetch"
+    },
+    {
+      "url": "/pages/clock.page",
+      "blurb": "Broadcasts clock ticks every second"
+    },
+    {
+      "url": "/pages/denied.page",
+      "blurb": "Permission probe — declares only dom"
+    },
+    {
+      "url": "/pages/settings.page",
+      "blurb": "Theme editor — persisted + broadcast on the settings topic"
+    },
+    {
+      "url": "/pages/files.page",
+      "blurb": "App launcher, process list and kv file manager"
+    }
+  ]
+}
