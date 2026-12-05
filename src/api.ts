@@ -1,8 +1,8 @@
 export type EventProps = Record<string, string | number | boolean | undefined>
 export type EventCallback = (props: EventProps) => void
 
-// DOM mutations applied by the host. The sandbox queues these and flushes them
-// in batches (one message per microtask) to reduce cross-thread traffic.
+// DOM mutations applied in the page's opaque document. The sandbox queues
+// these and flushes them in batches (one message per microtask).
 export type MutateOp =
   | { op: 'setText'; ref: number; value: string }
   | { op: 'setHTML'; ref: number; value: string }
@@ -10,8 +10,8 @@ export type MutateOp =
   | { op: 'setStyle'; ref: number; prop: string; value: string }
   | { op: 'release'; ref: number }
 
-// DOM bridge for one page. ref 0 is the shadow root; other refs are elements.
-// The sandbox never holds these functions — it asks the host to call them.
+// DOM bridge for one page. ref 0 is the shadow root inside the opaque
+// document; other refs are elements. The page worker never holds these.
 export interface HostApi {
   query(ref: number, selector: string): number | null
   queryAll(ref: number, selector: string): number[]
@@ -36,8 +36,8 @@ export class PermissionDeniedError extends Error {
   }
 }
 
-// A loaded page. `dom` is false when the manifest lacks `dom` — the host
-// then never attaches a DOM bridge, so those calls cannot reach the shadow root.
+// A loaded page. `dom` is false when the manifest lacks `dom`. HTML and CSS
+// still mount. The opaque document then rejects DOM calls.
 export interface PageInstance {
   id: number
   name: string

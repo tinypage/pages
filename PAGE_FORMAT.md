@@ -38,13 +38,13 @@ Page 是一个运行在浏览器中的、开放的、轻量级小程序运行时
 }
 ```
 
-`html` 必须挂进该应用专有的 shadow root。`css` 必须只作用于这棵树。样式不得漏进宿主或其他应用。`css` 里的外链（例如 `@import`、`url()`）走宿主文档的网络，不是沙箱能力，也不受 `net` 权限约束。
+`html` 与 `css` 必须挂进该应用不透明文档里的 shadow root，不得解析进宿主文档。样式不得漏出这份不透明文档。初始 `html`、`css`，以及第 5.1 节的动态 HTML 和行内样式，其中的外部资源（包括 `@import`、`url()`，以及会加载或导航的元素和属性）不得发出请求，也不得把这份不透明文档导航走。这些资源不是 `net` 权限，不得走宿主网络。
 
 ## 3. 隔离
 
 页面脚本不得跑在宿主源上，也不得直接拿到网页平台。符合标准的实现必须同时满足下面三层。
 
-**不透明 iframe。** 隐藏的 iframe 只许 `sandbox="allow-scripts"`，不得给 `allow-same-origin`。文档 CSP 必须是 `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:`。iframe 只在宿主和 worker 之间转发消息。页面脚本不得在这份文档里执行。
+**不透明文档。** 应用内容在 iframe 里。只许 `sandbox="allow-scripts"`，不得给 `allow-same-origin`、`allow-top-navigation`、`allow-popups`、`allow-forms`。文档 CSP 必须是 `default-src 'none'; base-uri 'none'; form-action 'none'; navigate-to 'none'; style-src 'unsafe-inline'; script-src 'nonce-<随机>' 'unsafe-eval'; script-src-attr 'none'; worker-src blob:`。`nonce` 只发给中继脚本。页面脚本不得在这份文档里执行。中继脚本挂载 `html` / `css`、实现 DOM 桥，并把内核调用转给宿主。
 
 **删掉网页 API 的 classic worker。** iframe 用 blob URL 启动 worker。脚本运行前，必须删除全局对象原型链上、直到且不含 `Object.prototype` 的每一个可配置属性，但保留下表。然后再放回 `console` 和计时器。
 
@@ -54,9 +54,9 @@ Page 是一个运行在浏览器中的、开放的、轻量级小程序运行时
 
 `fetch`、存储、`Worker`、`postMessage`、`location`、`document` 以及其他网页 API 不得出现。用 `Function` 构造出来的代码在同一个 realm 里，同样看不见它们，也看不见通向宿主的通道。那条通道必须是词法绑定，不得挂到全局对象上。
 
-**内核逐次检查。** DOM、存储、网络、总线、进程控制只能通过参数 `page`。宿主放行的 DOM 方法只有查询、改写、监听和取消监听。其余调用进入系统内核，按 `permissions` 逐次检查。
+**内核逐次检查。** DOM、存储、网络、总线、进程控制只能通过参数 `page`。不透明文档放行的 DOM 方法只有查询、改写、监听和取消监听。其余调用进入系统内核，按 `permissions` 逐次检查。
 
-不透明源必须把没删掉的网页 API 挡在宿主存储和宿主 DOM 之外。iframe 的 CSP 必须挡住沙箱内的网络，包括 `import()` 和 `importScripts`。
+不透明源必须把没删掉的网页 API 挡在宿主存储和宿主 DOM 之外。文档 CSP 必须挡住沙箱内的网络，包括 `import()`、`importScripts`，以及 `html` / `css` 里的外部资源。
 
 ## 4. 脚本
 
@@ -70,24 +70,24 @@ Page 是一个运行在浏览器中的、开放的、轻量级小程序运行时
 
 ### 5.1 DOM
 
-没有 `dom` 时，宿主不得挂上 DOM 桥。静态 `html` / `css` 仍然挂载。此时任何 DOM 调用必须拒绝，消息为 `permission denied: dom (page "<name>")`。
+没有 `dom` 时不得挂上 DOM 桥。静态 `html` / `css` 仍然挂载。此时任何 DOM 调用必须拒绝，消息为 `permission denied: dom (page "<name>")`。
 
-`page.root` 是 shadow root 的句柄。`page.$(sel)` 返回第一个匹配句柄或 `null`。`page.$$(sel)` 返回句柄数组，可以是空数组。选择器非法时必须拒绝。
+`page.root` 是不透明文档里 shadow root 的句柄。`page.$(sel)` 返回第一个匹配句柄或 `null`。`page.$$(sel)` 返回句柄数组，可以是空数组。选择器非法时必须拒绝。
 
 | 成员                           | 行为                                                                 |
 | ------------------------------ | -------------------------------------------------------------------- |
 | `el.text()` / `el.text(v)`     | 读或写 `textContent`。读的结果可以是 `null`                          |
-| `el.html(v)`                   | 写 `innerHTML`                                                       |
+| `el.html(v)`                   | 与初始 `html` 同一条插入路径，替换该元素的子节点                     |
 | `el.attr(n)` / `el.attr(n, v)` | 读或写属性。读不到时为 `null`                                        |
 | `el.css(prop, v)`              | 写一条行内样式                                                       |
 | `el.$(sel)` / `el.$$(sel)`     | 在该元素内查询                                                       |
 | `el.on(type, cb)`              | 订阅 DOM 事件                                                        |
 | `el.off(type, cb)`             | 取消其中一个回调                                                     |
-| `el.release()`                 | 丢掉该元素在宿主侧的句柄。对 `page.root` 调用没有效果                |
+| `el.release()`                 | 丢掉该元素在不透明文档里的句柄。对 `page.root` 调用没有效果          |
 
-写操作（`text` / `html` / `attr` / `css` / `release`）必须在同一个微任务里合成一批，再交给宿主。读操作（`$`、`$$`、`text()`、`attr()`）必须先把待写的批刷出去，保证先后顺序。
+写操作（`text` / `html` / `attr` / `css` / `release`）必须在同一个微任务里合成一批，再交给不透明文档。读操作（`$`、`$$`、`text()`、`attr()`）必须先把待写的批刷出去，保证先后顺序。`el.html()` 不得执行脚本，不得创建嵌套浏览上下文，不得因此触达宿主文档。
 
-同一个元素、同一种事件，宿主侧只能有一个监听。多个 `on` 回调在沙箱内分发。最后一个 `off` 必须让宿主移除那个监听。
+同一个元素、同一种事件，不透明文档里只能有一个监听。多个 `on` 回调在沙箱内分发。最后一个 `off` 必须移除那个监听。
 
 事件回调拿到的是纯对象快照，只许包含当时确实是字符串、数字或布尔的这些字段：`value`、`checked`、`key`、`code`、`button`、`detail`。没有的字段不得出现。不得把 `Event` 对象本身交进沙箱。
 

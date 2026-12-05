@@ -1,7 +1,6 @@
-// Classic worker. The iframe that starts it is an opaque sandbox with
-// `default-src 'none'`. This script then removes web APIs from the global
-// object before running page code. Lexical bindings below stay unreachable
-// to `Function` and `eval`.
+// Classic worker inside the opaque app document (`default-src 'none'`).
+// This script removes web APIs before running page code. Lexical bindings
+// below stay unreachable to `Function` and `eval`.
 'use strict'
 
 const postToHost = postMessage.bind(self)

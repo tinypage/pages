@@ -1,8 +1,7 @@
 import './style.css'
 import * as Comlink from 'comlink'
 import { registerSW } from 'virtual:pwa-register'
-import type { AppInfo, HostApi, KernelApi, PageInstance, UiApi } from './api'
-import { createDomBridge, type DomBridge } from './bridge'
+import type { AppInfo, KernelApi, PageInstance, UiApi } from './api'
 import { startSandbox, type Sandbox } from './sandbox'
 
 registerSW({ immediate: true })
@@ -13,19 +12,9 @@ const system = new Worker(new URL('./system.worker.ts', import.meta.url), {
 const kernel = Comlink.wrap<KernelApi>(system)
 const windowsEl = document.querySelector<HTMLDivElement>('#windows')!
 
-const HOST_METHODS = new Set([
-  'query',
-  'queryAll',
-  'getText',
-  'getAttr',
-  'mutate',
-  'listen',
-  'unlisten',
-])
-
 const slotMap = new Map<
   number,
-  { el: HTMLElement; name: string; sandbox: Sandbox; bridge: DomBridge | null }
+  { el: HTMLElement; name: string; sandbox: Sandbox }
 >()
 
 // One foreground process. The others stay mounted, with timers paused.
@@ -67,14 +56,6 @@ const ui: UiApi = {
     x.addEventListener('click', close)
     head.append(name, perms, x)
 
-    const body = document.createElement('div')
-    const shadow = body.attachShadow({ mode: 'open' })
-    const style = document.createElement('style')
-    style.textContent = inst.css
-    shadow.appendChild(style)
-    const doc = new DOMParser().parseFromString(inst.html, 'text/html')
-    shadow.append(...Array.from(doc.body.childNodes))
-
     const homebar = document.createElement('button')
     homebar.className = 'homebar'
     homebar.setAttribute('aria-label', `Minimize ${inst.name}`)
@@ -84,37 +65,26 @@ const ui: UiApi = {
       void kernel.noteState(inst.id, 'paused')
     })
 
-    el.append(head, body, homebar)
-
-    const bridge = inst.dom
-      ? createDomBridge(
-          shadow,
-          (id, props) => slotMap.get(inst.id)?.sandbox.emitDom(id, props),
-          (message) => console.error(`${inst.name}:`, message),
-        )
-      : null
-
-    const sandbox = startSandbox(document, {
+    el.append(head)
+    const sandbox = startSandbox(el, {
       js: inst.js,
       pageId: inst.id,
       name: inst.name,
+      html: inst.html,
+      css: inst.css,
+      dom: inst.dom,
       callHost(method, args) {
         if (method === 'reportError') {
           console.error(`${inst.name}:`, String(args[0] ?? ''))
           return
         }
-        if (!bridge || !HOST_METHODS.has(method)) {
-          throw new Error(`permission denied: dom (page "${inst.name}")`)
-        }
-        const fn = bridge.api[method as keyof HostApi] as (
-          ...input: unknown[]
-        ) => unknown
-        return fn(...args)
+        throw new Error('bad call')
       },
       callKernel: (service, method, args) =>
         kernel.invoke(inst.id, service, method, args),
     })
-    slotMap.set(inst.id, { el, name: inst.name, sandbox, bridge })
+    el.append(homebar)
+    slotMap.set(inst.id, { el, name: inst.name, sandbox })
     windowsEl.appendChild(el)
     foreground(el)
     return sandbox.ready
@@ -133,7 +103,6 @@ const ui: UiApi = {
   unmount(id: number) {
     const slot = slotMap.get(id)
     slot?.sandbox.dispose()
-    slot?.bridge?.dispose()
     slot?.el.remove()
     slotMap.delete(id)
   },

@@ -8,13 +8,13 @@
 
 宿主是静态页面。System Worker 管进程表、存储、网络和总线。每个应用的脚本跑在自己的沙箱里。
 
-1. 宿主打开隐藏的不透明 iframe，只给 `sandbox="allow-scripts"`。文档 CSP 为 `default-src 'none'`。iframe 只在宿主和 worker 之间转发消息，页面脚本不在这份文档里执行。
+1. 窗口正文是不透明 iframe，只给 `sandbox="allow-scripts"`。文档 CSP 为 `default-src 'none'`，样式只许内联。页面脚本不在这份文档里执行。
 2. iframe 用 blob URL 启动 classic worker。脚本执行前，worker 删掉全局对象上可配置的网页 API，再放回 `console` 和计时器。用 `Function` 构造出来的代码同样看不见这些 API，也看不见通向宿主的通道。
-3. 应用通过参数 `page` 访问 DOM、存储、网络、总线和进程。宿主放行 DOM 方法。其余调用进入 System Worker，按清单逐次检查。未声明的能力默认拒绝。
+3. 应用通过参数 `page` 访问 DOM、存储、网络、总线和进程。DOM 桥在不透明文档里。其余调用进入 System Worker，按清单逐次检查。未声明的能力默认拒绝。
 
-不透明源把漏删的网页 API 挡在宿主存储和宿主 DOM 之外。iframe 的 CSP 挡住沙箱内的网络，包括 `import()` 和 `importScripts`。
+不透明源把漏删的网页 API 挡在宿主存储和宿主 DOM 之外。CSP 挡住沙箱内的网络，包括 `import()`、`importScripts`，以及 HTML / CSS 的外部资源。
 
-HTML 和 CSS 挂在该应用自己的 shadow root 里。脚本是异步函数体，可以使用顶层 `await`。
+HTML 和 CSS 只挂在这份不透明文档自己的 shadow root 里，不进宿主页面。动态 HTML 走同一条插入路径。脚本是异步函数体，可以使用顶层 `await`。
 
 ## 壳
 
@@ -53,9 +53,9 @@ npm run dev
 | ------------------------ | ---------------------------- |
 | `src/main.ts`            | 壳、窗口、沙箱启动           |
 | `src/system.worker.ts`   | 调度与内核                   |
-| `src/sandbox.ts`         | 不透明 iframe 与消息转发     |
+| `src/sandbox.ts`         | 不透明 iframe 与内核转发     |
+| `src/frame.js`           | 应用文档、DOM 桥             |
 | `src/sandbox.worker.js`  | 页面脚本所在的 realm         |
-| `src/bridge.ts`          | DOM                          |
 | `src/page.ts`            | `.page` 解析                 |
 | `src/api.ts`             | 宿主与内核的类型             |
 | `public/pages/`          | 示例包                       |

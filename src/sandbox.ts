@@ -1,18 +1,6 @@
+import frameSource from './frame.js?raw'
 import workerSource from './sandbox.worker.js?raw'
-
-const CSP =
-  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:"
-
-const HOST_METHODS = new Set([
-  'query',
-  'queryAll',
-  'getText',
-  'getAttr',
-  'mutate',
-  'listen',
-  'unlisten',
-  'reportError',
-])
+import { pageSrcdoc } from './frame-doc'
 
 interface RpcRequest {
   t: 'rpc'
@@ -26,18 +14,20 @@ interface RpcRequest {
 export interface Sandbox {
   ready: Promise<void>
   deliver(topic: string, data: unknown): void
-  emitDom(listener: number, props: unknown): void
   pause(): void
   resume(): void
   dispose(): void
 }
 
 export function startSandbox(
-  doc: Document,
+  parent: HTMLElement,
   options: {
     js: string
     pageId: number
     name: string
+    html: string
+    css: string
+    dom: boolean
     callHost(method: string, args: unknown[]): unknown
     callKernel(
       service: string,
@@ -46,12 +36,12 @@ export function startSandbox(
     ): Promise<unknown>
   },
 ): Sandbox {
-  const iframe = doc.createElement('iframe')
-  iframe.hidden = true
+  const view = parent.ownerDocument.defaultView
+  const iframe = parent.ownerDocument.createElement('iframe')
+  iframe.className = 'body'
+  iframe.title = options.name
   iframe.setAttribute('sandbox', 'allow-scripts')
   iframe.referrerPolicy = 'no-referrer'
-  iframe.setAttribute('aria-hidden', 'true')
-  iframe.srcdoc = srcdoc()
 
   let settleReady: (() => void) | undefined
   let failReady: ((err: Error) => void) | undefined
@@ -104,6 +94,10 @@ export function startSandbox(
       fail(new Error(message.message || 'sandbox failed to start'))
       return
     }
+    if (message.t === 'log') {
+      console.error(`${options.name}:`, String(message.message ?? ''))
+      return
+    }
     if (message.t === 'rpc' && typeof message.id === 'number') {
       void answer(message)
     }
@@ -127,9 +121,7 @@ export function startSandbox(
     const args = Array.isArray(message.args) ? message.args : null
     if (!args) throw new Error('bad call')
     if (message.ns === 'host') {
-      if (!message.method || !HOST_METHODS.has(message.method)) {
-        throw new Error('bad call')
-      }
+      if (message.method !== 'reportError') throw new Error('bad call')
       return options.callHost(message.method, args)
     }
     if (message.ns === 'kernel') {
@@ -139,16 +131,22 @@ export function startSandbox(
     throw new Error('bad call')
   }
 
-  doc.defaultView?.addEventListener('message', onWindowMessage)
-  doc.body.appendChild(iframe)
+  view?.addEventListener('message', onWindowMessage)
+  parent.appendChild(iframe)
+  iframe.srcdoc = pageSrcdoc({
+    html: options.html,
+    css: options.css,
+    dom: options.dom,
+    name: options.name,
+    workerSource,
+    frameSource,
+    nonce: nonce(),
+  })
 
   return {
     ready,
     deliver(topic, data) {
       post({ t: 'bus', topic, data })
-    },
-    emitDom(listener, props) {
-      post({ t: 'dom-event', listener, props })
     },
     pause() {
       post({ t: 'pause' })
@@ -158,7 +156,7 @@ export function startSandbox(
     },
     dispose() {
       clearTimeout(timeout)
-      doc.defaultView?.removeEventListener('message', onWindowMessage)
+      view?.removeEventListener('message', onWindowMessage)
       iframe.remove()
       if (!open && !failed) fail(new Error('sandbox disposed'))
       failed = true
@@ -166,23 +164,8 @@ export function startSandbox(
   }
 }
 
-function srcdoc(): string {
-  const source = JSON.stringify(workerSource).replaceAll('<', '\\u003c')
-  return `<!doctype html><head><meta http-equiv="Content-Security-Policy" content="${CSP}"></head><body><script>
-const host = parent
-const post = (data) => host.postMessage(data, '*')
-const url = URL.createObjectURL(new Blob([${source}], { type: 'text/javascript' }))
-const worker = new Worker(url)
-URL.revokeObjectURL(url)
-worker.onmessage = (event) => {
-  const message = event.data
-  if (message && message.t === 'rpc') post(message)
-}
-worker.onerror = () => post({ t: 'fail', message: 'sandbox worker error' })
-addEventListener('message', (event) => {
-  if (event.source !== host) return
-  worker.postMessage(event.data)
-})
-post({ t: 'ready' })
-</script>`
+function nonce(): string {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 }

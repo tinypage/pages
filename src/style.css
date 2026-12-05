@@ -257,10 +257,12 @@ label.app input[type='file'] {
   transform: scale(0.9);
 }
 
-.window > div {
+.window > iframe {
   flex: 1;
-  overflow-y: auto;
+  width: 100%;
   min-height: 0;
+  border: 0;
+  background: transparent;
 }
 
 .window > .homebar {
