@@ -1,5 +1,4 @@
-import { expose, releaseProxy } from 'comlink'
-import type { EventCallback, EventProps, HostApi, MutateOp } from './api'
+import type { EventProps, HostApi, MutateOp } from './api'
 
 const EVENT_PROPS = [
   'value',
@@ -10,21 +9,21 @@ const EVENT_PROPS = [
   'detail',
 ] as const
 
-export function attachPageBridge(
-  port: MessagePort,
+export interface DomBridge {
+  api: HostApi
+  dispose(): void
+}
+
+export function createDomBridge(
   root: ShadowRoot,
+  onEvent: (id: number, props: EventProps) => void,
   onPageError: (message: string) => void,
-) {
+): DomBridge {
   // ref 0 is the page root (shadow root); other refs are elements
   const refs = new Map<number, Element | ShadowRoot>([[0, root]])
   const listeners = new Map<
     number,
-    {
-      node: EventTarget
-      type: string
-      fn: (ev: Event) => void
-      cb: EventCallback
-    }
+    { node: EventTarget; type: string; fn: (ev: Event) => void }
   >()
   let next = 1
   let nextListener = 1
@@ -41,28 +40,28 @@ export function attachPageBridge(
     return n
   }
 
-  const register = (e: Element) => {
+  const register = (element: Element) => {
     const ref = next++
-    refs.set(ref, e)
+    refs.set(ref, element)
     return ref
   }
 
-  const applyOp = (o: MutateOp) => {
-    switch (o.op) {
+  const applyOp = (op: MutateOp) => {
+    switch (op.op) {
       case 'setText':
-        el(o.ref).textContent = o.value
+        el(op.ref).textContent = op.value
         return
       case 'setHTML':
-        el(o.ref).innerHTML = o.value
+        el(op.ref).innerHTML = op.value
         return
       case 'setAttr':
-        el(o.ref).setAttribute(o.name, o.value)
+        el(op.ref).setAttribute(op.name, op.value)
         return
       case 'setStyle':
-        ;(el(o.ref) as HTMLElement).style.setProperty(o.prop, o.value)
+        ;(el(op.ref) as HTMLElement).style.setProperty(op.prop, op.value)
         return
       case 'release':
-        if (o.ref !== 0) refs.delete(o.ref)
+        if (op.ref !== 0) refs.delete(op.ref)
         return
     }
   }
@@ -77,49 +76,54 @@ export function attachPageBridge(
     getText: (ref) => el(ref).textContent,
     getAttr: (ref, name) => el(ref).getAttribute(name),
     mutate: (ops) => {
-      for (const o of ops) {
+      for (const op of ops) {
         try {
-          applyOp(o)
+          applyOp(op)
         } catch (err) {
           onPageError(err instanceof Error ? err.message : String(err))
         }
       }
     },
-    listen: (ref, type, cb) => {
+    listen: (ref, type) => {
       const target = node(ref)
-      const fn = (ev: Event) => void cb(pickEventProps(ev))
-      target.addEventListener(type, fn)
       const id = nextListener++
-      listeners.set(id, { node: target, type, fn, cb })
+      const fn = (ev: Event) => onEvent(id, pickEventProps(ev))
+      target.addEventListener(type, fn)
+      listeners.set(id, { node: target, type, fn })
       return id
     },
     unlisten: (id) => {
-      const l = listeners.get(id)
-      if (!l) return
-      l.node.removeEventListener(l.type, l.fn)
-      ;(l.cb as unknown as Partial<Record<symbol, () => void>>)[
-        releaseProxy
-      ]?.()
+      const listener = listeners.get(id)
+      if (!listener) return
+      listener.node.removeEventListener(listener.type, listener.fn)
       listeners.delete(id)
     },
-    reportError: (message) => onPageError(message),
   }
 
-  expose(api, port)
+  return {
+    api,
+    dispose() {
+      for (const listener of listeners.values()) {
+        listener.node.removeEventListener(listener.type, listener.fn)
+      }
+      listeners.clear()
+      refs.clear()
+    },
+  }
 }
 
 function pickEventProps(ev: Event): EventProps {
   const props: EventProps = {}
   const src = ev as unknown as Record<string, unknown>
-  const t = ev.target as Record<string, unknown> | null
-  for (const k of EVENT_PROPS) {
-    const v = src[k] ?? t?.[k]
+  const target = ev.target as Record<string, unknown> | null
+  for (const key of EVENT_PROPS) {
+    const value = src[key] ?? target?.[key]
     if (
-      typeof v === 'string' ||
-      typeof v === 'number' ||
-      typeof v === 'boolean'
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
     ) {
-      props[k] = v
+      props[key] = value
     }
   }
   return props

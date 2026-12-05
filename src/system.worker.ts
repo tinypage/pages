@@ -1,13 +1,14 @@
 /// <reference lib="webworker" />
-import { expose, transfer, wrap, type Remote } from 'comlink'
+import { expose, wrap } from 'comlink'
 import { PermissionDeniedError } from './api'
 import type {
+  AppInfo,
   KernelApi,
   NetFetchOpts,
   NetFetchResult,
   PageKernel,
-  PageRuntimeApi,
   ProcInfo,
+  ProcState,
   UiApi,
 } from './api'
 import { parsePage, type PageFile } from './page'
@@ -15,78 +16,63 @@ import { parsePage, type PageFile } from './page'
 declare const self: DedicatedWorkerGlobalScope
 
 /* ------------------------------------------------------------------ */
-/* scheduler: process table + warm worker pool                         */
+/* scheduler                                                           */
 /* ------------------------------------------------------------------ */
 
 interface Proc {
   id: number
   name: string
   perms: string[]
-  worker: Worker
-  runtime: Remote<PageRuntimeApi>
+  state: ProcState
 }
 
 const procs = new Map<number, Proc>()
-const standby: Worker[] = []
 let nextId = 0
-const POOL_SIZE = 1
 
-const newPageWorker = () =>
-  new Worker(new URL('./page.worker.ts', import.meta.url), { type: 'module' })
-
-function warm() {
-  while (standby.length < POOL_SIZE) standby.push(newPageWorker())
-}
-warm()
-
-const procInfo = (p: Proc): ProcInfo => ({
-  id: p.id,
-  name: p.name,
-  permissions: p.perms,
+const procInfo = (proc: Proc): ProcInfo => ({
+  id: proc.id,
+  name: proc.name,
+  permissions: proc.perms,
+  state: proc.state,
 })
+
+function noteState(id: number, state: ProcState) {
+  const proc = procs.get(id)
+  if (!proc) return
+  if (state === 'running') {
+    for (const other of procs.values()) {
+      other.state = other.id === id ? 'running' : 'paused'
+    }
+    return
+  }
+  proc.state = 'paused'
+}
 
 async function spawn(page: PageFile): Promise<ProcInfo> {
   const id = nextId++
-  const worker = standby.pop() ?? newPageWorker()
-  warm()
-
   const proc: Proc = {
     id,
     name: page.name,
     perms: page.permissions,
-    worker,
-    runtime: wrap(worker),
+    state: 'running',
   }
+  for (const other of procs.values()) other.state = 'paused'
   procs.set(id, proc)
-
-  // kernel services for this page are exposed on the parent channel
-  expose(kernelApiFor(proc), worker)
-
-  // The DOM bridge is a capability: pages without the `dom` permission get
-  // no MessagePort at all, so bridge calls can never reach the host.
-  const domOk = has(proc, 'dom')
-  const channel = domOk ? new MessageChannel() : null
-  worker.postMessage(
-    {
-      type: 'init',
+  try {
+    await ui.mount({
       id,
       name: page.name,
+      html: page.html,
+      css: page.css,
       js: page.js,
-      port: channel ? channel.port2 : null,
-    },
-    channel ? [channel.port2] : [],
-  )
-
-  // hand the DOM bridge port to the host and mount the page
-  const inst = {
-    id,
-    name: page.name,
-    html: page.html,
-    css: page.css,
-    permissions: page.permissions,
-    port: channel ? channel.port1 : null,
+      permissions: page.permissions,
+      dom: has(proc, 'dom'),
+    })
+  } catch (err) {
+    procs.delete(id)
+    await ui.unmount(id).catch(() => {})
+    throw err
   }
-  await ui.mount(channel ? transfer(inst, [channel.port1]) : inst)
   return procInfo(proc)
 }
 
@@ -94,7 +80,6 @@ async function kill(id: number) {
   const proc = procs.get(id)
   if (!proc) return
   procs.delete(id)
-  proc.worker.terminate()
   for (const subs of busSubs.values()) subs.delete(id)
   await ui.unmount(id)
 }
@@ -104,7 +89,7 @@ async function kill(id: number) {
 /* ------------------------------------------------------------------ */
 
 const opfs = navigator.storage.getDirectory()
-const enc = (s: string) => encodeURIComponent(s)
+const enc = (value: string) => encodeURIComponent(value)
 
 async function pageDir(name: string, create: boolean) {
   const root = await opfs
@@ -115,20 +100,22 @@ async function pageDir(name: string, create: boolean) {
 const storage = {
   async get(name: string, key: string): Promise<unknown> {
     const dir = await pageDir(name, false).catch(() => undefined)
-    if (!dir) return undefined
+    if (!dir) return null
     try {
       const fh = await dir.getFileHandle(`${enc(key)}.json`)
       return JSON.parse(await (await fh.getFile()).text())
     } catch {
-      return undefined
+      return null
     }
   },
   async set(name: string, key: string, value: unknown): Promise<void> {
+    const text = JSON.stringify(value)
+    if (typeof text !== 'string') throw new Error('store value must be JSON')
     const dir = await pageDir(name, true)
     const fh = await dir.getFileHandle(`${enc(key)}.json`, { create: true })
-    const w = await fh.createWritable()
-    await w.write(JSON.stringify(value))
-    await w.close()
+    const writable = await fh.createWritable()
+    await writable.write(text)
+    await writable.close()
   },
   async remove(name: string, key: string): Promise<void> {
     const dir = await pageDir(name, false).catch(() => undefined)
@@ -138,11 +125,104 @@ const storage = {
     const dir = await pageDir(name, false).catch(() => undefined)
     if (!dir) return []
     const out: string[] = []
-    for await (const k of dir.keys()) {
-      out.push(decodeURIComponent(k.replace(/\.json$/, '')))
+    for await (const key of dir.keys()) {
+      out.push(decodeURIComponent(key.replace(/\.json$/, '')))
     }
     return out
   },
+}
+
+async function removePageDir(name: string) {
+  const root = await opfs
+  const pages = await root.getDirectoryHandle('pages').catch(() => undefined)
+  await pages?.removeEntry(enc(name), { recursive: true }).catch(() => {})
+}
+
+/* ------------------------------------------------------------------ */
+/* installed packages — OPFS system/apps/<name>.json                   */
+/* ------------------------------------------------------------------ */
+
+interface Installed {
+  text: string
+  page: PageFile
+}
+
+const installed = new Map<string, Installed>()
+
+const appInfo = (page: PageFile): AppInfo => ({
+  name: page.name,
+  permissions: page.permissions,
+})
+
+async function appsDir(create: boolean) {
+  const root = await opfs
+  const system = await root.getDirectoryHandle('system', { create })
+  return system.getDirectoryHandle('apps', { create })
+}
+
+async function loadInstalled() {
+  try {
+    const dir = await appsDir(true)
+    for await (const key of dir.keys()) {
+      try {
+        const fh = await dir.getFileHandle(key)
+        const text = await (await fh.getFile()).text()
+        const page = parsePage(text)
+        installed.set(page.name, { text, page })
+      } catch {
+        // Skip a corrupt package. The next install of that name replaces it.
+      }
+    }
+  } catch {
+    // OPFS is unavailable. Installs stay empty for this session.
+  }
+}
+
+function installedList(): AppInfo[] {
+  return [...installed.values()]
+    .map((item) => appInfo(item.page))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+async function killNamed(name: string) {
+  const ids = [...procs.values()]
+    .filter((proc) => proc.name === name)
+    .map((proc) => proc.id)
+  for (const id of ids) await kill(id)
+}
+
+async function installText(text: string): Promise<AppInfo> {
+  const page = parsePage(text)
+  const dir = await appsDir(true)
+  const fh = await dir.getFileHandle(`${enc(page.name)}.json`, { create: true })
+  const writable = await fh.createWritable()
+  await writable.write(text)
+  await writable.close()
+  installed.set(page.name, { text, page })
+  await killNamed(page.name)
+  return appInfo(page)
+}
+
+async function uninstallName(name: string) {
+  await killNamed(name)
+  installed.delete(name)
+  const dir = await appsDir(false).catch(() => undefined)
+  await dir?.removeEntry(`${enc(name)}.json`).catch(() => {})
+  await removePageDir(name)
+  await ui.uninstalled(name)
+}
+
+async function openApp(name: string, url?: string): Promise<ProcInfo> {
+  const existing = [...procs.values()].find((proc) => proc.name === name)
+  if (existing) {
+    noteState(existing.id, 'running')
+    await ui.focus(existing.id)
+    return procInfo(existing)
+  }
+  const packed = installed.get(name)
+  if (packed) return spawn(packed.page)
+  if (url) return spawn(parsePage(await fetchText(url)))
+  throw new Error(`not installed: ${name}`)
 }
 
 /* ------------------------------------------------------------------ */
@@ -171,10 +251,7 @@ const busSubs = new Map<string, Set<number>>()
 function busEmit(from: number, topic: string, data: unknown) {
   for (const pid of busSubs.get(topic) ?? []) {
     if (pid === from) continue
-    procs
-      .get(pid)
-      ?.runtime.deliver(topic, data)
-      .catch(() => {})
+    ui.deliver(pid, topic, data).catch(() => {})
   }
 }
 
@@ -190,11 +267,7 @@ function busUnsubscribe(id: number, topic: string) {
 }
 
 /* ------------------------------------------------------------------ */
-/* kernel api bound to one page worker                                 */
-/* ------------------------------------------------------------------ */
-
-/* ------------------------------------------------------------------ */
-/* permissions                                                        */
+/* permissions                                                         */
 /* ------------------------------------------------------------------ */
 
 const has = (proc: Proc, perm: string) =>
@@ -209,10 +282,10 @@ function netAllowed(proc: Proc, url: string): boolean {
   if (has(proc, 'net:same-origin') && abs.origin === self.location.origin)
     return true
   return proc.perms.some(
-    (p) =>
-      p.startsWith('net:') &&
-      p !== 'net:same-origin' &&
-      abs.href.startsWith(p.slice(4)),
+    (perm) =>
+      perm.startsWith('net:') &&
+      perm !== 'net:same-origin' &&
+      abs.href.startsWith(perm.slice(4)),
   )
 }
 
@@ -220,8 +293,8 @@ function netAllowed(proc: Proc, url: string): boolean {
 const busAllowed = (proc: Proc, topic: string) =>
   has(proc, 'bus') || proc.perms.includes(`bus:${topic}`)
 
-// `sys` is an umbrella over sys:list / sys:launch / sys:close. sys.exit is
-// always allowed — a page may always terminate itself.
+// `sys` is an umbrella over sys:list / sys:launch / sys:close / sys:apps /
+// sys:uninstall. sys.exit is always allowed — a page may always terminate itself.
 const sysAllowed = (proc: Proc, op: string) =>
   has(proc, 'sys') || has(proc, `sys:${op}`)
 
@@ -266,12 +339,49 @@ function kernelApiFor(proc: Proc): PageKernel {
       list: () => (sysAllowed(proc, 'list') ? api.list() : deny('sys:list')),
       launch: (url) =>
         sysAllowed(proc, 'launch')
-          ? fetchText(url).then((t) => spawn(parsePage(t)))
+          ? fetchText(url).then((text) => spawn(parsePage(text)))
           : deny('sys:launch'),
+      open: (name) =>
+        sysAllowed(proc, 'launch')
+          ? openApp(String(name))
+          : deny('sys:launch'),
+      apps: () =>
+        sysAllowed(proc, 'apps') ? installedList() : deny('sys:apps'),
+      uninstall: (name) =>
+        sysAllowed(proc, 'uninstall')
+          ? uninstallName(String(name))
+          : deny('sys:uninstall'),
       close: (id) => (sysAllowed(proc, 'close') ? kill(id) : deny('sys:close')),
       exit: () => kill(proc.id),
     },
   }
+}
+
+const CALLS: Record<string, readonly string[]> = {
+  storage: ['get', 'set', 'remove', 'keys'],
+  net: ['fetch'],
+  bus: ['emit', 'subscribe', 'unsubscribe'],
+  sys: ['list', 'launch', 'open', 'apps', 'uninstall', 'close', 'exit'],
+}
+
+async function invoke(
+  id: number,
+  service: string,
+  method: string,
+  args: unknown[],
+) {
+  const proc = procs.get(id)
+  if (!proc) throw new Error(`no such page: ${id}`)
+  const allowed = CALLS[service]
+  if (!allowed?.includes(method) || !Array.isArray(args)) {
+    throw new Error(`unknown call: ${service}.${method}`)
+  }
+  const apiForPage = kernelApiFor(proc)
+  const target = apiForPage[service as keyof PageKernel] as unknown as Record<
+    string,
+    (...input: unknown[]) => unknown
+  >
+  return await target[method](...args)
 }
 
 /* ------------------------------------------------------------------ */
@@ -287,10 +397,15 @@ async function fetchText(url: string): Promise<string> {
 }
 
 const api: KernelApi = {
-  loadUrl: (url) => fetchText(url).then((t) => spawn(parsePage(t))),
-  loadFile: (file) => file.text().then((t) => spawn(parsePage(t))),
+  loadUrl: (url) => fetchText(url).then((text) => spawn(parsePage(text))),
+  install: (text) => installText(text),
+  installed: () => installedList(),
+  open: (name, url) => openApp(name, url),
   unload: (id) => void kill(id),
   list: () => [...procs.values()].map(procInfo),
+  noteState,
+  invoke,
 }
 
+await loadInstalled()
 expose(api)

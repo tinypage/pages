@@ -17,7 +17,7 @@ export default defineConfig({
       manifest: {
         name: 'Pages',
         short_name: 'Pages',
-        description: 'A tiny OS that runs .page applications.',
+        description: '一个运行在浏览器中的、开放的、轻量级小程序运行时',
         theme_color: '#ffffff',
         background_color: '#ffffff',
         display: 'standalone',

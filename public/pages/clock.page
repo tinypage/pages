@@ -1,5 +1,5 @@
 {
-  "$page": "1.0",
+  "$page": "0.1",
   "name": "clock",
   "permissions": [
     "dom",

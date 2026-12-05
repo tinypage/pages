@@ -1,5 +1,5 @@
 {
-  "$page": "1.0",
+  "$page": "0.1",
   "name": "denied",
   "permissions": ["dom"],
   "html": "<main><h1>Denied.</h1><p class=\"lede\">Only dom declared — every kernel call is rejected.</p><b id=\"r\">…</b></main>",

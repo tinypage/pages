@@ -1,5 +1,5 @@
 {
-  "$page": "1.0",
+  "$page": "0.1",
   "name": "hello",
   "permissions": ["dom", "storage", "net:same-origin", "bus"],
   "html": "<main><h1>Hello.</h1><p class=\"lede\">A .page app running in its own worker.</p><div class=\"card\"><div class=\"row\"><span>App</span><b id=\"appname\">…</b></div><div class=\"row\"><span>Clock</span><b id=\"clock\">—</b></div><div class=\"row\"><span>Count</span><b id=\"n\">0</b></div></div><button id=\"inc\" class=\"pill\">Increment</button></main>",

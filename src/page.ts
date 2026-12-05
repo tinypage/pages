@@ -1,4 +1,4 @@
-export const PAGE_FORMAT_VERSION = '1.0'
+export const PAGE_FORMAT_VERSION = '0.1'
 
 export interface PageFile {
   name: string
@@ -24,6 +24,9 @@ export function parsePage(text: string): PageFile {
     if (typeof p[key] !== 'string') {
       throw new Error(`invalid .page file: "${key}" must be a string`)
     }
+  }
+  if ((p.name as string) === '' || p.name === '.' || p.name === '..') {
+    throw new Error('invalid .page file: "name" must not be empty, "." or ".."')
   }
   if (!(p.html as string).trim()) {
     throw new Error('invalid .page file: "html" must not be empty')
